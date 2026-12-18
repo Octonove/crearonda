@@ -1,0 +1,17 @@
+node_modules/
+.env*
+!.env.example
+data/
+*.db*
+*.sqlite*
+coverage/
+*.log
+.DS_Store
+*.pem
+*.key
+.vscode/
+.claude/
+.codex/
+*.local
+*.tgz
+daily.json

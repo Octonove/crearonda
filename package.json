@@ -1,0 +1,36 @@
+{
+  "name": "crearonda",
+  "version": "1.0.0",
+  "description": "Self-hosted creator circles. Find collaborators by language and interests, exchange private feedback and check new YouTube uploads.",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "files": [
+    "bin",
+    "src",
+    "public",
+    "docs",
+    "skills",
+    "README.es.md",
+    "SECURITY.md"
+  ],
+  "repository": "github:Octonove/crearonda",
+  "engines": {
+    "node": ">=24.13.0"
+  },
+  "bin": {
+    "crearonda": "bin/crearonda.mjs"
+  },
+  "scripts": {
+    "start": "node bin/crearonda.mjs serve",
+    "demo": "node bin/crearonda.mjs demo",
+    "daily": "node bin/crearonda.mjs daily",
+    "mcp": "node bin/crearonda.mjs mcp",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "zod": "4.6.7",
+    "saxes": "6.0.0"
+  }
+}
