@@ -65,7 +65,7 @@ claude mcp add --transport stdio --scope local crearonda-web -- node "/opt/crear
 
 La edición pública vive en esta carpeta. No comparte cuentas, invitaciones ni base de datos con el [servidor independiente](../README.es.md). La configuración web de Firebase en `config.js` identifica el servicio real. Nunca uses producción como entorno de pruebas. Para tu propio despliegue provisiona un proyecto independiente con Auth (Google, correo y anónimo para el cliente), Firestore y Hosting. Cambia la configuración pública, el sitio de `firebase.json` y la URL del cliente en `agent/client.mjs`. Revisa dominios OAuth autorizados, política de privacidad y contacto. Habilita YouTube Data API únicamente si vas a ofrecer la búsqueda opcional.
 
-Use a separate Firebase project for your own deployment. Replace the public config, hosting site, authorized domains, client URL and privacy details. Never store service account keys in this directory. The access tests use a local demo project only. Run these commands from the repository root with Java 21 and Node 24.13+.
+Use a separate Firebase project for your own deployment. Replace the public config, hosting site, authorized domains, client URL and privacy details. Never store service account keys in this directory. The access tests use a local demo project only. Run these commands from the repository root with Java 25 and Node 24.13+.
 
 ```sh
 npm ci

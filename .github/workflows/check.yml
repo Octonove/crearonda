@@ -31,7 +31,7 @@ jobs:
         name: Comprobar reglas de acceso con el emulador
         working-directory: platform
         run: |
-          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export JAVA_HOME="$JAVA_HOME_25_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
           npx -y firebase-tools@16.0.1 emulators:exec --project demo-crearonda --only firestore "node --test --test-timeout=60000 test/access.test.mjs"
       - if: runner.os == 'Linux'
