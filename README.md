@@ -2,7 +2,11 @@
 
 # CreaRonda
 
-**Find someone who can review your next video.** Run an invite-only creator community, match people by language and interests, and exchange feedback in private. Bring your own assistant or use the dashboard on its own.
+**[Open CreaRonda](https://crearonda.web.app) · [Web and assistant guide](platform/README.md#english)**
+
+Browse communities by language and topic, start your own public or invite-only group and get private feedback on your next YouTube video. Explore without an account. Sign in with Google or email to participate. Claude Code and Codex are optional.
+
+The public website and each self-hosted installation have separate accounts and data. The animated walkthrough and instructions below cover the self-hosted edition.
 
 **[Leer en español 🇪🇸](README.es.md)** · [Try the demo](#try-the-demo) · [Host a circle](docs/hosting.md#english) · [Claude Code & Codex](docs/agents.md#english) · [Watch the MP4](https://github.com/Octonove/crearonda/releases/download/v1.0.0/CreaRonda-EN.mp4)
 

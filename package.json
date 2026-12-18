@@ -26,7 +26,7 @@
     "demo": "node bin/crearonda.mjs demo",
     "daily": "node bin/crearonda.mjs daily",
     "mcp": "node bin/crearonda.mjs mcp",
-    "test": "node --test"
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",

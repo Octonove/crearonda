@@ -2,7 +2,11 @@
 
 # CreaRonda
 
-**Encuentra a alguien que pueda revisar tu próximo vídeo.** Crea una comunidad por invitación, descubre a personas con las que compartes idioma e intereses y recibe opiniones en privado. Puedes usar el panel por sí solo o conectarlo a tu asistente.
+**[Entrar en CreaRonda](https://crearonda.web.app) · [Guía de la web y de los asistentes](platform/README.md#español)**
+
+Busca una comunidad por idioma y tema, crea la tuya abierta o por invitación y recibe opiniones en privado sobre tu próximo vídeo de YouTube. Explora sin cuenta. Para participar, entra con Google o correo. Claude Code y Codex son opcionales.
+
+La web pública y cada instalación propia tienen cuentas y datos separados. El recorrido animado y los pasos de abajo muestran la versión autoalojada.
 
 [English](README.md) · [Probar la demo](#probar-la-demo) · [Crear una comunidad](docs/hosting.md#español) · [Claude Code y Codex](docs/agents.md#español) · [Ver el vídeo en MP4](https://github.com/Octonove/crearonda/releases/download/v1.0.0/CreaRonda-ES.mp4)
 

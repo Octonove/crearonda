@@ -1,0 +1,25 @@
+{
+  "name": "crearonda-web",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=24.13"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test --test-timeout=60000 test/*.test.mjs agent/*.test.mjs",
+    "connect": "node agent/cli.mjs connect",
+    "daily": "node agent/cli.mjs daily",
+    "mcp": "node agent/cli.mjs mcp"
+  },
+  "dependencies": {
+    "firebase": "13.5.1",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "saxes": "6.0.0"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "6.0.0",
+    "esbuild": "0.28.2"
+  }
+}

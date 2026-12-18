@@ -1,0 +1,202 @@
+rules_version = '2';
+// CreaRonda. crProfiles guarda un perfil privado y sus referencias a grupos.
+// Cada crGroup tiene miembros, solicitudes, actividad, créditos y buzones de dos partes.
+// Un código efímero permite delegar lecturas de un único grupo a un dispositivo.
+// La autoridad del servidor es el reloj de Firestore. No se aceptan contadores del cliente.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signed() { return request.auth != null; }
+    function human() {
+      return signed() && request.auth.token.firebase.sign_in_provider in ['google.com','password'];
+    }
+    function me() { return request.auth.uid; }
+    function own(uid) { return human() && me()==uid; }
+    function group(g) { return /databases/$(database)/documents/crGroups/$(g); }
+    function member(g,u) { return /databases/$(database)/documents/crGroups/$(g)/members/$(u); }
+    function active(g,u) {
+      return exists(member(g,u)) && get(member(g,u)).data.blocked==false;
+    }
+    function manager(g) { return human() && get(group(g)).data.owner==me(); }
+    function participant(g) { return human() && active(g,me()); }
+    function grant(u) { return /databases/$(database)/documents/crGrants/$(u); }
+    function device(u,g) { return /databases/$(database)/documents/crProfiles/$(u)/devices/$(g); }
+    function validLink(g,a) {
+      return a.gid==g && a.createdAt>request.time-duration.value(90,'d')
+        && get(device(a.uid,g)).data.agent==me() && active(g,a.uid);
+    }
+    function assistant(g) {
+      return signed() && request.auth.token.firebase.sign_in_provider=='anonymous'
+        && exists(grant(me())) && validLink(g,get(grant(me())).data);
+    }
+    function readable(g) { return participant(g) || assistant(g); }
+    function after() { return request.resource.data; }
+    function before() { return resource.data; }
+    function changed(fields) { return after().diff(before()).affectedKeys().hasOnly(fields); }
+    function exact(d,k) { return d.keys().hasOnly(k) && d.keys().hasAll(k); }
+    function text(s,min,max) { return s is string && s.size()>=min && s.size()<=max; }
+    function key(s) { return text(s,1,100) && s.matches('^[a-zA-Z0-9_-]+$'); }
+    function validItem(a,n,max) { return a.size()<=n || text(a[n],1,max); }
+    function tags(a,n,max) {
+      return a is list && a.size()>=1 && a.size()<=n
+        && validItem(a,0,max) && validItem(a,1,max) && validItem(a,2,max)
+        && validItem(a,3,max) && validItem(a,4,max) && validItem(a,5,max)
+        && validItem(a,6,max) && validItem(a,7,max);
+    }
+    function profile(d) {
+      return exact(d,['name','bio','channel','languages','interests'])
+        && text(d.name,1,50) && text(d.bio,0,300) && tags(d.languages,6,3)
+        && tags(d.interests,8,30) && d.channel is string
+        && (d.channel=='' || d.channel.matches('^UC[a-zA-Z0-9_-]{22}$'));
+    }
+    function validGroup(d) {
+      return exact(d,['owner','name','description','languages','topics','visibility','created'])
+        && d.owner==me() && d.created==request.time && d.visibility in ['public','private']
+        && text(d.name,3,60) && text(d.description,15,350)
+        && tags(d.languages,6,3) && tags(d.topics,8,30);
+    }
+    function invitePath(g) { return /databases/$(database)/documents/crGroups/$(g)/settings/access; }
+    function link(g,u) { return /databases/$(database)/documents/crProfiles/$(u)/circles/$(g); }
+    function canJoin(g,u) {
+      let circle=getAfter(group(g)).data;
+      return circle.owner==u || circle.visibility=='public' ||
+        getAfter(link(g,u)).data.code==getAfter(invitePath(g)).data.code;
+    }
+    function validMember(g,u,d) {
+      return exact(d,['uid','name','languages','interests','bio','channel','blocked','away','created'])
+        && d.uid==u && d.blocked is bool && d.away is bool && d.created is timestamp
+        && text(d.name,1,50) && text(d.bio,0,300) && tags(d.languages,6,3)
+        && tags(d.interests,8,30) && d.channel is string
+        && (d.channel=='' || d.channel.matches('^UC[a-zA-Z0-9_-]{22}$'))
+        && d.languages.hasAny(getAfter(group(g)).data.languages);
+    }
+    match /crProfiles/{uid} {
+      allow get: if own(uid);
+      allow create,update: if own(uid) && profile(after());
+      allow delete: if own(uid);
+      match /circles/{g} {
+        allow read: if own(uid);
+        allow create,update: if own(uid) && key(g) && exact(after(),['gid','code'])
+          && after().gid==g && text(after().code,0,32) && existsAfter(member(g,uid));
+        allow delete: if own(uid) && !existsAfter(member(g,uid));
+      }
+      match /devices/{g} {
+        allow get,delete: if own(uid);
+        allow create,update: if own(uid) && exact(after(),['agent']) && key(after().agent)
+          && getAfter(grant(after().agent)).data.uid==uid && getAfter(grant(after().agent)).data.gid==g;
+      }
+    }
+    match /crInvites/{code} {
+      allow get: if human() && code.matches('^[a-f0-9]{24}$');
+      allow create: if human() && code.matches('^[a-f0-9]{24}$')
+        && exact(after(),['gid','languages']) && key(after().gid)
+        && getAfter(group(after().gid)).data.owner==me()
+        && after().languages==getAfter(group(after().gid)).data.languages
+        && getAfter(invitePath(after().gid)).data.code==code;
+      allow delete: if manager(before().gid);
+    }
+    match /crGroups/{g} {
+      allow get: if before().visibility=='public' || readable(g);
+      allow list: if before().visibility=='public' && request.query.limit<=100;
+      allow create: if human() && key(g) && validGroup(after()) && existsAfter(member(g,me()));
+      match /settings/{setting} {
+        allow get: if manager(g);
+        allow create,update: if setting=='access' && human() && getAfter(group(g)).data.owner==me()
+          && exact(after(),['code']) && after().code.matches('^[a-f0-9]{24}$');
+      }
+      match /members/{uid} {
+        allow get: if own(uid) || readable(g);
+        allow list: if readable(g);
+        allow create: if own(uid) && validMember(g,uid,after()) && after().created==request.time
+          && !after().away && !after().blocked && existsAfter(link(g,uid)) && canJoin(g,uid);
+        allow update: if validMember(g,uid,after()) &&
+          ((own(uid) && !before().blocked && changed(['name','bio','channel','languages','interests','away']))
+            || (manager(g) && me()!=uid && changed(['blocked'])));
+        allow delete: if own(uid) && !before().blocked && !manager(g)
+          && !existsAfter(link(g,uid)) && !existsAfter(device(uid,g));
+      }
+      match /rounds/{uid} {
+        function goodRound() {
+          let d=after();
+          let delta=resource==null?d.keys().toSet():d.diff(before()).affectedKeys();
+          let slot=delta.difference(['uid','last'].toSet());
+          return d.uid==uid && d.last==request.time && d.keys().hasOnly(['uid','last','d0','d1','d2','d3','d4','d5','d6'])
+            && slot.size()==1 && (('d0' in slot && d.d0==request.time) || ('d1' in slot && d.d1==request.time)
+            || ('d2' in slot && d.d2==request.time) || ('d3' in slot && d.d3==request.time)
+            || ('d4' in slot && d.d4==request.time) || ('d5' in slot && d.d5==request.time) || ('d6' in slot && d.d6==request.time));
+        }
+        allow read: if participant(g);
+        allow create,update: if ((own(uid) && active(g,uid)) ||
+          (assistant(g) && get(grant(me())).data.uid==uid)) && goodRound();
+      }
+      match /requests/{rid} {
+        allow read: if readable(g);
+        allow create: if participant(g) && key(rid) && exact(after(),['memberId','title','body','language','topic','open','created'])
+          && after().memberId==me() && after().open==true && after().created==request.time
+          && text(after().title,3,100) && text(after().body,20,2000)
+          && after().language in get(group(g)).data.languages
+          && after().language in get(member(g,me())).data.languages && after().topic in get(member(g,me())).data.interests;
+        allow update: if participant(g) && before().memberId==me() && changed(['open'])
+          && before().open==true && after().open==false;
+      }
+      function party(d) { return participant(g) && (d.from==me() || d.to==me()); }
+      function validMessage(d,min) {
+        return participant(g) && d.from==me() && key(d.to) && d.to!=me() && active(g,d.to)
+          && d.created==request.time && text(d.body,min,2000) && d.state=='pending';
+      }
+      function decision(ok) {
+        return participant(g) && before().to==me() && before().state=='pending'
+          && after().state in [ok,'declined'] && changed(['state']);
+      }
+      match /reviews/{rid} {
+        function fits(d) {
+          let q=get(/databases/$(database)/documents/crGroups/$(g)/requests/$(d.requestId)).data;
+          return q.open && q.memberId==d.to && q.language in get(member(g,me())).data.languages;
+        }
+        allow read: if party(before());
+        allow create: if validMessage(after(),30) && exact(after(),['from','to','created','requestId','state','body'])
+          && key(after().requestId) && rid==after().requestId+'_'+me() && fits(after());
+        allow update: if decision('confirmed');
+      }
+      match /credits/{rid} {
+        function proof() {
+          let r=/databases/$(database)/documents/crGroups/$(g)/reviews/$(rid);
+          return get(r).data.to==me() && get(r).data.state=='pending'
+            && getAfter(r).data.state=='confirmed' && get(r).data.from==after().uid;
+        }
+        allow read: if participant(g);
+        allow create: if participant(g) && exact(after(),['uid','at']) && after().at==request.time && proof();
+      }
+      match /proposals/{pid} {
+        function matchPair(d) {
+          let a=get(member(g,me())).data;
+          let b=get(member(g,d.to)).data;
+          return !a.away && !b.away && a.interests.hasAny(b.interests)
+            && a.languages.toSet().intersection(b.languages.toSet()).hasAny(get(group(g)).data.languages);
+        }
+        allow read: if party(before());
+        allow create: if validMessage(after(),20) && exact(after(),['from','to','created','state','body']) && matchPair(after());
+        allow update: if decision('accepted');
+      }
+    }
+    match /crPairs/{code} {
+      allow create: if signed() && request.auth.token.firebase.sign_in_provider=='anonymous'
+        && code.matches('^[a-f0-9]{24}$') && exact(after(),['agent','createdAt'])
+        && after().agent==me() && after().createdAt==request.time;
+      allow get: if human() && code.matches('^[a-f0-9]{24}$');
+      allow delete: if human() || (signed() && before().agent==me());
+    }
+    match /crGrants/{agent} {
+      function canPair(d) {
+        let p=/databases/$(database)/documents/crPairs/$(d.code);
+        return exact(d,['uid','gid','code','createdAt']) && d.uid==me() && key(d.gid)
+          && d.createdAt==request.time && d.code.matches('^[a-f0-9]{24}$')
+          && participant(d.gid) && get(p).data.agent==agent && !existsAfter(p)
+          && get(p).data.createdAt>request.time-duration.value(10,'m')
+          && getAfter(device(me(),d.gid)).data.agent==agent;
+      }
+      allow get: if signed() && (me()==agent || before().uid==me());
+      allow create: if human() && canPair(after());
+      allow delete: if signed() && (me()==agent || before().uid==me());
+    }
+  }
+}
