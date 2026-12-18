@@ -8,6 +8,7 @@ permissions:
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
@@ -29,6 +30,6 @@ jobs:
           export PUBLIC_URL=https://example.org
           export CREARONDA_ADMIN_KEY="$(openssl rand -hex 32)"
           docker compose config --quiet
-          docker compose up -d --build
           trap 'docker compose down' EXIT
+          docker compose up -d --build --wait --wait-timeout 60 || { docker compose logs; exit 1; }
           curl --retry 5 --retry-connrefused --retry-delay 2 -fsS -H 'Host: example.org' http://127.0.0.1:4317/api/info | grep '"demo":false'
