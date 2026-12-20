@@ -26,6 +26,7 @@ jobs:
       - run: npm test
       - run: npm --prefix platform ci --ignore-scripts
       - run: npm --prefix platform run build
+      - run: npm --prefix platform/functions test
       - run: node --test platform/agent/client.test.mjs
       - if: runner.os == 'Linux'
         name: Comprobar reglas de acceso con el emulador

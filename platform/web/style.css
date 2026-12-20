@@ -113,6 +113,22 @@ small {font-size:.865rem;display:block;font-weight:450;color:var(--soft);line-he
 .tabs button {border-radius:0;padding:10px 2px 15px;border-bottom:3px solid transparent;color:var(--soft)}
 .tabs [aria-current] {border-color:var(--ink);color:var(--ink)}
 .tabs b {border-radius:20px;padding:2px 7px;background:var(--sun);color:var(--ink)}
+#collab-badge:empty {display:none}
+.collab-card h3 {margin-top:12px}
+.collab-card h4 {margin:20px 0 10px}
+.collab-card small {margin-top:0}
+.collab-people {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:10px;list-style:none;padding:0;margin:0}
+.collab-people li {min-width:0;background:#f3efe9;padding:12px;border-radius:12px}
+.collab-people p,.collab-chat p {margin-bottom:0}
+.collab-chat {margin-block:14px 20px}
+.collab-chat .loading {padding-block:20px;font-size:1rem}
+.collab-workspace form+small {margin-top:14px}
+.collab-toggle {grid-template-columns:auto minmax(0,1fr);align-items:center;gap:12px}
+.collab-toggle input {width:20px;min-height:20px;margin:0;accent-color:var(--ink)}
+.collab-account {margin:0;padding:12px;border:1px solid var(--line);border-radius:12px;min-width:0}
+.collab-account legend {padding:0 6px;font-weight:650}
+.collab-metrics {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
+#collab-progress {color:var(--ink)}
 .panel h1 {font-size:clamp(1.9rem,4vw,2.7rem);margin-top:6px}
 .banner {display:flex;background:var(--ink);border-radius:var(--radius);padding:14px 36px;justify-content:space-between;align-items:center;color:var(--white);margin-bottom:28px}
 .banner>div {padding:18px 0}
@@ -206,6 +222,8 @@ summary+p {padding-top:8px}
 }
 @media (max-width:410px) {
   .tabs {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:2px}
+  .tabs.with-collabs {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .tabs.with-collabs button {min-height:44px}
   .tabs button {flex-direction:column;position:relative;font-size:clamp(.65rem,2.88vw,.78rem)}
   .tabs .icon {display:block}
   .tabs b {position:absolute;top:-3px;right:2px;padding:1px 5px}

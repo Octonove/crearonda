@@ -3,7 +3,7 @@ import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, linkW
   reauthenticateWithPopup, createUserWithEmailAndPassword, signInWithEmailAndPassword,
   sendPasswordResetEmail, signOut } from 'firebase/auth'
 import { getFirestore } from 'firebase/firestore'
-import { config } from './config.js'
+import { config, collabsEndpoint } from './config.js'
 import { communityService, check } from './community.js'
 
 const app = initializeApp(config)
@@ -11,7 +11,7 @@ const db = getFirestore(app)
 const auth = getAuth(app)
 auth.useDeviceLanguage()
 let session
-export const features = Object.freeze({google:true, email:true, youtube:true, agent:true})
+export const features = Object.freeze({google:true, email:true, youtube:true, agent:true, collabs:true})
 export const listen = fn => onAuthStateChanged(auth, u => {
   if (!u || session?.uid !== u.uid) session = undefined
   fn(u ? {uid:u.uid, email:u.email, name:u.displayName || ''} : null)
@@ -26,6 +26,36 @@ const call = name => (...args) => communityService(db,auth.currentUser?.uid)[nam
 export const list = call('list'), mine = call('mine'), home = call('home'), profile = call('profile')
 export const saveProfile = call('saveProfile'), create = call('create'), join = call('join'), invited = call('invited')
 export const command = call('command'), pair = call('pair'), unpair = call('unpair')
+
+async function collabs(g, action, fields) {
+  const user = auth.currentUser
+  check(user,'auth-required')
+  const token = await user.getIdToken()
+  check(auth.currentUser === user,'auth-required')
+  const url = new URL(collabsEndpoint || '/api/collabs',window.location.origin)
+  if (!action) url.searchParams.set('g',g)
+  let response
+  try {
+    response = await fetch(url,{
+      method:action?'POST':'GET',
+      headers:{Authorization:'Bearer '+token,...(action?{'Content-Type':'application/json'}:{})},
+      body:action?JSON.stringify({...fields,g,action}):undefined,
+      cache:'no-store',redirect:'error',credentials:'omit',
+      signal:AbortSignal.timeout(action==='propose'?60000:15000)
+    })
+  } catch {
+    throw {code:'collabs-network'}
+  }
+  const data = await response.json().catch(()=>null)
+  if (!response.ok || !data) {
+    const fallback = {401:'auth-required',403:'denied',429:'rate-limit',503:'ai-unavailable'}
+    throw {code:data?.error==='profile'?'profile-required':data?.error || fallback[response.status] || 'collabs-network'}
+  }
+  return data
+}
+export const collabList = g => collabs(g)
+export const collabCommand = (g,action,fields) => collabs(g,action,fields)
+
 
 // El permiso adicional de YouTube vive únicamente en la memoria de esta pestaña.
 async function yt(resource, params) {

@@ -10,6 +10,8 @@ try { lang = localStorage.getItem('cr-lang') === 'en' ? 'en' : localStorage.getI
 let account, profile, groups, mine, home, route = 'start', clubId, tab = 'round', intent
 let directoryFailed = false, session = 0, version = 0, busy = false, timer, inbox = 'received'
 let filters = { q: '', topic: '', language: '' }
+let collabData, collabError, collabRoom, collabMessages, collabMessageError
+let collabRead = 0
 
 // Solo las plantillas locales generan marcado. Los valores externos se escapan siempre.
 class Fragment {
@@ -71,7 +73,7 @@ const tags = (languages, topics) => h`<div class="tags">${languages.map(l=>h`<sp
 const options = (values, chosen='', label=v=>v) => values.map(v => h`<option value="${v}" ${v===chosen?'selected':''}>${label(v)}</option>`)
 function shell() {
   document.documentElement.lang = lang
-  $('meta[name="description"]').content = T('Encuentra comunidades de creadores de YouTube por idioma e intereses. Pide una reseña privada o propón una colaboración con CreaRonda.', 'Find YouTube creator communities by language and interests. Get private feedback or propose a collaboration with CreaRonda.')
+  $('meta[name="description"]').content = T('Encuentra creadores de YouTube e Instagram y recibe propuestas de colaboración con ideas, equipo y reparto de tareas.', 'Find YouTube and Instagram creators and get collaboration proposals with ideas, a team and roles.')
   document.title = (home?.community.name || T('Comunidades de creadores','Creator communities')) + ' · CreaRonda'
   $('#skip').textContent = T('Saltar al contenido','Skip to content')
   put($('header'),h`<div class="wrap bar">${brand()}
@@ -92,7 +94,7 @@ function landing() {
       <h1>${T('Tu próximo vídeo,','Your next video,')}<br><em>${T('mejor en equipo.','better together.')}
         <svg aria-hidden="true" viewBox="0 0 310 20"><path d="M3 16Q151-4 306 11Q204 6 8 20Z" fill="#ff805e"/></svg>
       </em></h1>
-      <p>${T('Encuentra creadores de YouTube con tus mismos intereses. Pide una segunda opinión o propón una colaboración.', 'Find YouTube creators who share your interests. Get a second opinion on your work or plan a collaboration.')}</p>
+      <p>${T('Encuentra creadores de YouTube e Instagram. Pide una reseña o recibe una propuesta de la IA con quién colaborar, qué publicar y qué aporta cada persona.', 'Find YouTube and Instagram creators. Ask for feedback or get an AI proposal with a team, a publishing idea and a role for everyone.')}</p>
       <div class="row">${button('discover',[T('Explorar grupos','Explore groups'),icon('down')],'yellow')} ${createBtn()}</div>
     </div>
     <img class="art" src="./ronda.svg" width="606" height="420" alt="">
@@ -163,21 +165,24 @@ function panel() {
   const count = [...reviews,...proposals].filter(x=>x.to===me.id && x.state==='pending').length
   const tabs = {
     round:[icon('play'),T('Ronda','Round')], requests:[icon('chat'),T('Solicitudes','Requests')],
-    people:[icon('users'),T('Personas','People')], inbox:[icon('mail'),T('Bandeja','Inbox'),count ? h`<b>${count}</b>` : ''],
+    people:[icon('users'),T('Personas','People')],
+    ...(flags.collabs ? {collabs:[icon('spark'),T('Colaborar','Collaborate'),h`<span id="collab-badge" aria-live="polite">${collabBadge()}</span>`]} : {}),
+    inbox:[icon('mail'),T('Bandeja','Inbox'),count ? h`<b>${count}</b>` : ''],
     settings:[icon('gear'),T('Gestión','Settings')]
   }
   put(main,h`<section class="wrap section panel">
     <div class="row ends heading"><div class="grow"><small>${g.visibility==='private' ? T('Comunidad privada','Private community') : T('Comunidad abierta','Open community')}</small><h1>${g.name}</h1></div>
       ${button('reload',[icon('refresh'),T('Actualizar','Refresh')],'plain')}</div>
-    <nav class="tabs">${Object.entries(tabs).map(([id,label])=>h`<button type="button" class="plain" data-action="tab" data-id="${id}" ${tab===id?h`aria-current="page"`:''}>${label}</button>`)}</nav>
-    ${{round,requests,people,inbox:messages,settings}[tab]()}
+    <nav class="tabs ${flags.collabs?'with-collabs':''}">${Object.entries(tabs).map(([id,label])=>h`<button type="button" class="plain" data-action="tab" data-id="${id}" ${tab===id?h`aria-current="page"`:''}>${label}</button>`)}</nav>
+    ${({round,requests,people,collabs:collaborations,inbox:messages,settings}[tab]||round)()}
   </section>`)
 }
 function round() {
   const {me,matches,videos,feedError} = home
   return h`<div class="banner"><div><h2>${T('Tu ronda de hoy','Your daily round')}</h2>
     <p>${T('Consulta vídeos recientes de tus coincidencias y busca a quién echar una mano.', 'Check recent videos from your matches and see who could use a hand.')}</p>
-    ${button('daily',[icon('play'),typeof feedError==='boolean' ? T('Repetir ronda','Run again') : T('Iniciar ronda','Start round')],'yellow')}</div>
+    <div class="row">${button('daily',[icon('play'),typeof feedError==='boolean' ? T('Repetir ronda','Run again') : T('Iniciar ronda','Start round')],'yellow')}
+    ${flags.collabs && button('tab',[icon('spark'),T('Ver colaboraciones','See collaborations')],'plain','collabs')}</div></div>
     <img src="./ronda.svg" width="606" height="420" alt=""></div>
     <div class="split"><div>
     ${typeof feedError==='boolean' && h`<section class="card"><h3>${T('Vídeos recientes','Recent videos')}</h3>
@@ -204,7 +209,7 @@ function memberRow(m,match) {
     ${!match && m.bio && h`<p class="body">${m.bio}</p>`}
     ${tags(match?.languages||m.languages, match?.interests||m.interests)}
     <div class="row">${m.channel && linkYT('https://www.youtube.com/channel/'+m.channel,T('Ver canal','View channel'))}
-    ${home.matches.some(x=>x.member.id===m.id) && (pending ? button('pending',T('Ver propuesta pendiente','View pending proposal'),'plain',m.id) : button('propose',T('Proponer colaboración','Propose a collaboration'),'plain',m.id))}</div>
+    ${home.matches.some(x=>x.member.id===m.id) && (pending && button('pending',T('Ver propuesta pendiente','View pending proposal'),'plain',m.id))}</div>
     ${!match && (home.me.role==='owner' || home.me.id===m.id) && h`<small>${T('Días con ronda (7 días)','Round days (7 days)')} · ${m.roundDays} &nbsp; ${T('Confirmaciones (30 días)','Confirmations (30 days)')} · ${m.confirmed}</small>`}
     ${!match && home.me.role==='owner' && m.id!==home.me.id && button('moderate',m.status==='blocked'?T('Desbloquear','Unblock'):T('Bloquear','Block'),'plain danger',m.id)}
     </div>`
@@ -244,6 +249,176 @@ function messages() {
         ${button(m.requestId?'reject':'decline',m.requestId?T('No me ha servido','Not helpful'):T('Rechazar','Decline'),'',m.id)}</div>`}</article>`) :
     empty(T('Esta bandeja está vacía.', 'No messages here yet.'))} ${notice()}</div>`
 }
+function collabBadge() {
+  const count=collabData?.collaborations.filter(c=>c.status==='pending' &&
+    c.participants.some(person=>person.id===account?.uid && person.status==='pending')).length
+  return count?h`<b aria-label="${count} ${T('propuestas por responder','proposals awaiting your response')}">${count}</b>`:h``
+}
+function collabPlatform(platform) {
+  return {youtube:'YouTube',instagram:'Instagram',both:T('YouTube e Instagram','YouTube and Instagram')}[platform]
+}
+function collabCard(c, workspace=false) {
+  const me=c.participants.find(p=>p.id===account?.uid)
+  const status={pending:T('Pendiente de aceptación','Awaiting acceptance'),open:T('Colaboración abierta','Collaboration open'),declined:T('Propuesta rechazada','Proposal declined')}
+  const answers={pending:T('Pendiente','Pending'),accepted:T('Aceptó','Accepted'),declined:T('Rechazó','Declined')}
+  return h`<article class="card collab-card" id="${workspace?'collab-plan':'collab-'+c.id}" tabindex="-1">
+    <div class="row ends"><span class="sample">${status[c.status]}</span><small>${collabPlatform(c.platform)} · ${c.format}</small></div>
+    <h3>${c.title}</h3>
+    <p class="body">${c.idea}</p>
+    <div class="item"><strong>${T('Por qué encajáis','Why you match')}</strong><p class="body">${c.why}</p></div>
+    <h4>${T('Qué aporta cada persona','What everyone brings')}</h4>
+    <ul class="collab-people">${c.participants.map(p=>h`<li>
+      <div class="row ends"><strong>${p.name}${p.id===account?.uid && T(' (tú)',' (you)')}</strong><small>${answers[p.status]}</small></div>
+      <small>${p.role}</small><p class="body">${p.contribution}</p></li>`)}</ul>
+    <div class="item"><strong>${T('Primer paso','First step')}</strong><p class="body">${c.firstStep}</p></div>
+    ${c.status==='pending' && (me?.status==='pending'
+      ? h`<div class="row">${button('collab-accept',T('Aceptar','Accept'),'primary',c.id)}
+        ${button('collab-decline',T('Rechazar','Decline'),'',c.id)}</div>`
+      : h`<small>${T('El espacio se abrirá cuando todas las personas acepten.', 'The workspace opens when everyone accepts.')}</small>`)}
+    ${c.status==='open' && !workspace && button('collab-open',T('Abrir espacio de trabajo','Open workspace'),'primary',c.id)}
+  </article>`
+}
+function collabWorkspace(c) {
+  return h`<div class="column collab-workspace">
+    <div class="row ends heading">${button('collab-back',T('Volver a colaboraciones','Back to collaborations'),'plain')}
+      ${button('collab-messages',T('Actualizar mensajes','Refresh messages'),'plain',c.id)}</div>
+    ${collabCard(c,true)}
+    <section class="card"><h3>${T('Mensajes del equipo','Team messages')}</h3>
+      <div class="collab-chat" aria-live="polite">
+        ${collabMessageError ? h`<p role="alert">${message(collabMessageError)}</p>` : !collabMessages ? loading() :
+          collabMessages.length ? collabMessages.map(m=>h`<div class="item"><small>${m.name} · ${date(m.created)}</small><p class="body">${m.text}</p></div>`) :
+          h`<p>${T('Escribid aquí para coordinar el primer paso.', 'Use this space to coordinate your first step.')}</p>`}
+      </div>
+      ${form('collab-message',field('text',T('Mensaje para el equipo','Message to the team'),800,1,'','','area'),T('Enviar al equipo','Send to team'),c.id)}
+      ${notice()}
+    </section>
+  </div>`
+}
+function collaborations() {
+  if(collabError) return h`<section class="column"><h2>${T('Colaboraciones','Collaborations')}</h2>${failure('collab-reload',collabError)}</section>`
+  if(!collabData) return loading()
+  const {collaborations:list,profile:p}=collabData
+  const room=list.find(c=>c.id===collabRoom&&c.status==='open')
+  if(room) return collabWorkspace(room)
+  const order={pending:0,open:1,declined:2}
+  const sorted=[...list].sort((a,b)=>order[a.status]-order[b.status] || b.updated-a.updated)
+  return h`<section>
+    <div class="row ends heading"><h2>${T('Colaboraciones','Collaborations')}</h2>
+      ${button('collab-reload',[icon('refresh'),T('Actualizar','Refresh')],'plain')}</div>
+    <div class="split"><div class="column">
+      ${sorted.length ? sorted.map(c=>collabCard(c)) : empty(T('Aún no tienes propuestas de colaboración. Puedes activar tu disponibilidad y pedir la primera.', 'No collaboration proposals yet. Set your availability and request your first one.'))}
+    </div><aside class="card">
+      <h3>${T('Encontrar equipo con IA','Find a team with AI')}</h3>
+      <p>${T('Comparte tu objetivo. CreaRonda elegirá hasta tres personas disponibles de tu comunidad, propondrá qué publicar y enviará el plan a cada participante.', 'Share your goal. CreaRonda will choose up to three available people in your community, suggest what to publish and send the plan to each participant.')}</p>
+      <div class="tags"><span class="language">${p?.available?T('Disponible','Available'):T('Disponibilidad desactivada','Availability off')}</span></div>
+      <div class="row">
+        ${p?.available && button('collab-propose',[icon('spark'),T('Pedir propuesta','Request proposal')],'primary')}
+        ${button('collab-profile',p?T('Editar perfil de colaboración','Edit collaboration profile'):T('Configurar mi disponibilidad','Set my availability'),p?.available?'plain':'primary')}
+      </div>
+      <small>${T('La propuesta solo se abre cuando todas las personas, incluida quien la solicita, aceptan.', 'The proposal opens only when everyone, including the requester, accepts.')}</small>
+    </aside></div>
+  </section>`
+}
+function collabAccountFields(site,p,defaultHandle='') {
+  const youtube=site==='youtube'
+  const platform=collabPlatform(site)
+  const hint=youtube ? T('Escribe @canal o el ID UC de tu canal.', 'Enter @channel or your UC channel ID.') :
+    T('Escribe @usuario.', 'Enter @username.')
+  const followers=youtube ? T('Suscriptores','Subscribers') : T('Seguidores','Followers')
+  const numeric=h`min="0" max="1000000000" step="1" inputmode="numeric"`
+  return h`<fieldset class="collab-account"><legend>${platform}</legend>
+    ${field(site+'Handle',T('Usuario o canal','Handle or channel'),100,0,p?.handle||defaultHandle,hint)}
+    <div class="collab-metrics">
+      ${field(site+'Followers',followers,10,0,p?.followers??'','','number',numeric)}
+      ${field(site+'Views',T('Vistas habituales','Typical views'),10,0,p?.views??'','','number',numeric)}
+    </div>
+  </fieldset>`
+}
+function editCollabProfile() {
+  const p=collabData?.profile
+  modal(T('Perfil de colaboración','Collaboration profile'),form('collab-profile',h`
+    <label class="collab-toggle"><input type="checkbox" name="available" value="yes" ${p?.available?h`checked`:''}>
+      ${T('Estoy disponible para recibir propuestas','I’m available to receive proposals')}</label>
+    <small>${T('Añade las cuentas en las que quieres colaborar. Los datos de audiencia son opcionales y declarados por ti. En vistas habituales indica la mediana de tus publicaciones recientes. CreaRonda envía temas, objetivos y cifras a OpenAI para preparar las propuestas.', 'Add the accounts you want to collaborate with. Audience figures are optional and self-reported. For typical views, enter the median of your recent posts. CreaRonda sends topics, goals and figures to OpenAI to prepare proposals.')}</small>
+    ${collabAccountFields('youtube',p?.youtube,p?'':profile?.channel||'')}
+    ${collabAccountFields('instagram',p?.instagram)}
+    ${field('contributes',T('¿Qué puedes aportar?','What can you bring?'),200,0,p?.contributes||'',
+      T('Por ejemplo guion, locución o edición.', 'For example scripting, voiceover or editing.'),'area')}
+    ${field('seeks',T('¿Qué tipo de colaboración buscas?','What kind of collaboration are you looking for?'),200,0,p?.seeks||'','','area')}
+    <small>${T('CreaRonda usa estos datos para preparar propuestas con OpenAI. Si formas parte de una propuesta, los participantes ven tu nombre, tu papel y tu aportación.', 'CreaRonda uses these details to prepare proposals with OpenAI. If you are included, participants see your name, role and contribution.')} ${privacy()}</small>
+  `,T('Guardar disponibilidad','Save availability')))
+}
+function newCollab() {
+  const p=collabData?.profile
+  if(!p?.available) return editCollabProfile()
+  const platforms=[...(p.youtube?['youtube']:[]),...(p.instagram?['instagram']:[]),'both']
+  modal(T('Pedir propuesta a la IA','Request an AI proposal'),form('collab-propose',h`
+    ${select('platform',T('Dónde publicar','Where to publish'),platforms,collabPlatform)}
+    ${select('count',T('Máximo de colaboradores, además de ti','Maximum collaborators besides you'),['3','2','1'],v=>
+      v==='1'?T('1 persona','1 person'):T(v+' personas',v+' people'))}
+    ${field('goal',T('¿Qué quieres conseguir?','What do you want to achieve?'),300,1,'',
+      T('Por ejemplo, grabar un Reel sobre edición para principiantes.', 'For example, make a Reel about editing for beginners.'),'area')}
+    <small>${T('La IA prepara una idea y la envía a las personas disponibles que encajen. Podrás ver el plan y aceptarlo o rechazarlo.', 'AI prepares an idea and sends it to available people who fit. You can review, accept or decline the plan.')}</small>
+    <p id="collab-progress" role="status" hidden>${T('La IA está preparando el equipo y la propuesta…','AI is assembling the team and proposal…')}</p>
+  `,T('Generar propuesta','Generate proposal')))
+}
+function resetCollabs() {
+  ++collabRead
+  collabData=collabError=collabRoom=collabMessages=collabMessageError=undefined
+}
+async function loadCollabs({redraw=true}={}) {
+  if(!flags.collabs||!home||route!=='group') return
+  const req=++collabRead, page=version, group=clubId
+  const current=()=>req===collabRead&&page===version&&group===clubId
+  try {
+    const data=await api.collabList(group)
+    if(!current()) return
+    collabData=data
+    collabError=undefined
+  } catch(error) {
+    if(!current()) return
+    collabError=error
+  }
+  if(tab==='collabs'&&redraw) panel()
+  else if($('#collab-badge')) put($('#collab-badge'),collabBadge())
+}
+async function loadCollabMessages(id) {
+  const page=version, group=clubId
+  const current=()=>page===version&&group===clubId&&id===collabRoom&&tab==='collabs'
+  try {
+    const {messages}=await api.collabCommand(group,'messages',{id})
+    if(!current()) return
+    collabMessages=messages
+    collabMessageError=undefined
+  } catch(error) {
+    if(!current()) return
+    collabMessageError=error
+  }
+  panel()
+}
+async function openCollab(id) {
+  if(!collabData?.collaborations.some(c=>c.id===id&&c.status==='open')) return
+  collabRoom=id
+  collabMessages=collabMessageError=undefined
+  panel()
+  $('#collab-plan')?.focus()
+  await loadCollabMessages(id)
+  $('#collab-plan')?.focus({preventScroll:true})
+}
+async function respondCollab(id,accept) {
+  const page=version
+  await api.collabCommand(clubId,'respond',{id,accept})
+  if(page!==version) return
+  dismiss()
+  await loadCollabs()
+  if(page!==version) return
+  if(accept && collabData?.collaborations.some(c=>c.id===id&&c.status==='open')) {
+    return openCollab(id)
+  }
+  toast(accept ? T('Aceptaste. La colaboración se abrirá cuando acepte todo el equipo.', 'Accepted. The collaboration will open when the whole team accepts.') :
+    T('Propuesta rechazada.', 'Proposal declined.'))
+}
+
 function settings() {
   const {community:g,invite,me,paired} = home
   return h`<div class="split">
@@ -352,9 +527,19 @@ function message(error) {
     duplicate:T('Ya has realizado esta acción.', 'You already did this.'),
     channel:T('No se pudo encontrar el canal. Introduce el ID manualmente.', 'Channel not found. Enter the ID manually.'),
     agent:T('Revisa el código de tu terminal o genera otro.', 'Check your terminal code or generate a new one.'),
-    denied:T('No tienes permiso para esta acción.', 'You do not have permission for this action.')
+    denied:T('No tienes permiso para esta acción.', 'You do not have permission for this action.'),
+    'auth-required':T('Vuelve a iniciar sesión para continuar.', 'Sign in again to continue.'),
+    'no-candidates':T('Aún no hay otras personas disponibles que encajen. Prueba otra red o vuelve cuando haya más perfiles activos.', 'No other available people match yet. Try another platform or come back when more profiles are active.'),
+    'profile-required':T('Activa tu disponibilidad y añade un canal o una cuenta de Instagram.', 'Set your availability and add a YouTube channel or Instagram account.'),
+    'ai-unavailable':T('Las propuestas con IA no están disponibles en este momento.', 'AI proposals are currently unavailable.'),
+    'ai-failed':T('La IA no ha podido preparar una propuesta válida. Vuelve a intentarlo.', 'AI could not prepare a valid proposal. Please try again.'),
+    'rate-limit':T('Ya has pedido una propuesta recientemente. Inténtalo más tarde.', 'You recently requested a proposal. Please try again later.'),
+    pending:T('El espacio se abrirá cuando todas las personas acepten.', 'The workspace opens when everyone accepts.'),
+    conflict:T('La propuesta ha cambiado. Actualiza la lista para ver su estado.', 'The proposal has changed. Refresh the list to see its status.'),
+    'collabs-network':T('No se pudo conectar con Colaboraciones. Comprueba tu conexión y reintenta.', 'Could not reach Collaborations. Check your connection and try again.')
   }
-  return (error?.code==='permission-denied' ? map.denied : map[error?.code]) || T('No se pudo completar la operación. Vuelve a intentarlo.', 'Could not complete the action. Please try again.')
+  const code=error?.code==='permission-denied'?'denied':error?.code==='rate-limited'?'rate-limit':error?.code
+  return (Object.hasOwn(map,code) ? map[code] : null) || T('No se pudo completar la operación. Vuelve a intentarlo.', 'Could not complete the action. Please try again.')
 }
 function failure(action,error) {
   return h`<div class="blank"><p role="alert">${message(error)}</p>${button(action,T('Reintentar','Retry'))}</div>`
@@ -395,7 +580,10 @@ async function go(next='start',id,section='round',options={}) {
   tab = section
   clubId = id
   if(!options.replace) history.pushState({next,id,section},'',hash ? '#'+hash : location.pathname)
-  if (route!=='group' || home?.community.id!==id) home = undefined
+  if (route!=='group' || home?.community.id!==id) {
+    home = undefined
+    resetCollabs()
+  }
   if(!options.refresh) {
     draw()
     if(hash) { $('#'+hash).focus(); $('#'+hash).scrollIntoView() }
@@ -412,6 +600,7 @@ async function go(next='start',id,section='round',options={}) {
       if(seq===version) {
         home=data
         draw()
+        if(flags.collabs) void loadCollabs()
       }
     }
   } catch(error) {
@@ -447,6 +636,7 @@ async function sessionChanged(user) {
   const initial = account===undefined
   account = user
   profile = mine = home = undefined
+  resetCollabs()
   inbox = 'received'
   if(!user) {
     if(!initial) { dismiss(); await go('start',undefined,'round',{replace:true}) }
@@ -563,6 +753,46 @@ async function submitted({action,id},form) {
         <p class="body">${f.body}</p>${notice()}`,T('Enviar en privado','Send privately'),
       ()=>perform(action,review ? {requestId:id,body:f.body} : {to:id,body:f.body}), ()=>compose(action,id,f.body))
     }
+    case 'collab-profile': {
+      const accountData = site => f[site+'Handle'] ? {
+        handle:f[site+'Handle'].replace(/^@/,''),
+        followers:f[site+'Followers']===''?null:Number(f[site+'Followers']),
+        views:f[site+'Views']===''?null:Number(f[site+'Views'])
+      } : null
+      const preferences = {available:f.available==='yes',youtube:accountData('youtube'),instagram:accountData('instagram'),
+        contributes:f.contributes,seeks:f.seeks}
+      if(preferences.available && !preferences.youtube && !preferences.instagram) throw {code:'profile-required'}
+      const page=version
+      await api.collabCommand(clubId,'profile',{profile:preferences})
+      if(page!==version) return
+      dismiss()
+      await loadCollabs()
+      return toast(T('Disponibilidad guardada.','Availability saved.'))
+    }
+    case 'collab-propose': {
+      const page=version
+      const progress=$('#collab-progress')
+      progress.hidden=false
+      try {
+        const {id:proposal}=await api.collabCommand(clubId,'propose',{platform:f.platform,count:Number(f.count),goal:f.goal})
+        if(page!==version) return
+        dismiss()
+        await loadCollabs()
+        if(page!==version) return
+        document.getElementById('collab-'+proposal)?.focus()
+        toast(T('Propuesta preparada. Revisa el plan y confirma si te interesa.', 'Proposal ready. Review the plan and confirm whether you’re interested.'))
+      } finally { progress.hidden=true }
+      return
+    }
+    case 'collab-message': {
+      const page=version
+      await api.collabCommand(clubId,'message',{id,text:f.text})
+      if(page!==version || collabRoom!==id) return
+      form.reset()
+      await loadCollabMessages(id)
+      $('textarea[name="text"]')?.focus({preventScroll:true})
+      return
+    }
     case 'pair':
       await api.pair(clubId,f.code)
       dismiss()
@@ -591,7 +821,30 @@ async function clicked({action,id}) {
       history.pushState({next:'group',id:clubId,section:tab},'',location.pathname)
       panel()
       document.querySelector('.tabs [aria-current]')?.focus({preventScroll:true})
+      if(tab==='collabs'&&collabError) return loadCollabs()
       return
+    }
+    case 'collab-profile': return editCollabProfile()
+    case 'collab-propose': return newCollab()
+    case 'collab-open': return openCollab(id)
+    case 'collab-back':
+      collabRoom=undefined
+      panel()
+      return
+    case 'collab-reload':
+      await loadCollabs()
+      if(collabRoom) return loadCollabMessages(collabRoom)
+      return
+    case 'collab-messages': return loadCollabMessages(id)
+    case 'collab-accept':
+    case 'collab-decline': {
+      const item=one(collabData?.collaborations,id)
+      if(!item) return
+      const accept=action==='collab-accept'
+      const label=accept?T('Aceptar colaboración','Accept collaboration'):T('Rechazar colaboración','Decline collaboration')
+      return confirmAction(label,h`<p>${item.title}</p>
+        <small>${accept?T('Cuando acepte todo el equipo, podréis coordinaros en un espacio compartido.', 'Once everyone accepts, you can coordinate in a shared workspace.') :
+          T('El equipo verá que has rechazado la propuesta.', 'The team will see that you declined this proposal.')}</small>`,label,()=>respondCollab(id,accept))
     }
     case 'folder': inbox=id; return panel()
     case 'clear': filters={q:'',language:'',topic:''}; return directory()
@@ -690,6 +943,9 @@ document.addEventListener('input',event=>{
   results()
 })
 dialog.addEventListener('cancel',e=>{ e.preventDefault(); if(!busy) dismiss() })
+window.addEventListener('focus',()=>{
+  if(tab==='collabs'&&!collabRoom&&!busy&&!dialog.open) void loadCollabs()
+})
 window.addEventListener('popstate',()=>{
   dismiss()
   const {next,id,section} = history.state||{}
