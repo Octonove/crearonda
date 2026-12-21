@@ -5,6 +5,7 @@ const PLATFORMS=['youtube','instagram','both']
 const MINUTE=60_000
 const DAILY_USER_LIMIT=4
 const RESERVATION_TIME=2*MINUTE
+const RECENT_PROPOSALS=40
 
 function check(condition,status=400,code='invalid'){
   if(!condition)throw Object.assign(new Error(code),{status,code})
@@ -36,10 +37,11 @@ function account(value,platform){
 }
 function formatProfile(value){
   check(record(value)&&typeof value.available==='boolean')
+  check(value.shareAccounts===undefined||typeof value.shareAccounts==='boolean')
   const youtube=account(value.youtube,'youtube'),instagram=account(value.instagram,'instagram')
   check(!value.available||youtube||instagram,409,'profile')
   return {
-    available:value.available,youtube,instagram,
+    available:value.available,shareAccounts:value.shareAccounts===true,youtube,instagram,
     contributes:clean(value.contributes??'',0,200),seeks:clean(value.seeks??'',0,200)
   }
 }
@@ -55,22 +57,53 @@ function asCandidate(id,member,profile){
   return {id,name:member.name,languages:member.languages,interests:member.interests,status:'active',profile}
 }
 function supports(profile,platform){
-  return platform==='both'?!!(profile?.youtube||profile?.instagram):!!profile?.[platform]
+  if(platform==='both')return supports(profile,'youtube')||supports(profile,'instagram')
+  const handle=profile?.[platform]?.handle
+  return typeof handle==='string'&&handle.trim().length>0
+}
+function covers(profiles,platform){
+  return profiles.every(profile=>supports(profile,platform))&&
+    (platform!=='both'||['youtube','instagram'].every(site=>profiles.some(p=>supports(p,site))))
+}
+async function validateTeam(tx,members,profiles,circle,{memberIds,platform}){
+  const team=await Promise.all(memberIds.map(async id=>{
+    const [person,account]=await Promise.all([tx.get(members.doc(id)),tx.get(profiles.doc(id))])
+    const member=person.data(),profile=account.data()
+    check(member?.uid===id&&mayJoin(member,profile),409,'conflict')
+    return {member,profile}
+  }))
+  check(circle.data()?.languages.some(lang=>team.every(p=>p.member.languages.includes(lang))),409,'conflict')
+  check(covers(team.map(p=>p.profile),platform),409,'conflict')
+  return team
+}
+function pendingPartners(snapshot){
+  return new Set(rows(snapshot).filter(c=>c.status==='pending').flatMap(c=>c.memberIds))
+}
+function publicAccounts(profile,platform){
+  const handle=site=>profile.shareAccounts===true&&(platform==='both'||platform===site)
+    ?profile[site]?.handle??null:null
+  return {youtube:handle('youtube'),instagram:handle('instagram')}
 }
 function collaboratorView(doc){
-  const {id,platform,title,format,idea,why,firstStep,participants,status,created,updated}=doc
+  const {id,platform,title,format,idea,why,firstStep,status,created,updated}=doc
+  // Solo la cuenta compartida al proponer. No se completan fichas antiguas con datos actuales.
+  const participants=doc.participants.map(({id,name,role,contribution,status,youtube,instagram})=>({
+    id,name,role,contribution,status,
+    youtube:platform!=='instagram'&&typeof youtube==='string'?youtube:null,
+    instagram:platform!=='youtube'&&typeof instagram==='string'?instagram:null
+  }))
   return {id,platform,title,format,idea,why,firstStep,participants,status,created,updated}
 }
 function modelResult(value,requester,pool,{platform,count:maximum}){
   const expect=(condition,code='ai-failed')=>check(condition,502,code)
-  expect(record(value)&&PLATFORMS.includes(value.platform)&&(platform==='both'||value.platform===platform))
+  expect(record(value)&&value.platform===platform)
   expect(Array.isArray(value.participants)&&value.participants.length>=2&&value.participants.length<=maximum+1)
   expect(value.participants[0]?.id===requester.id)
   const available=new Map([requester,...pool].map(candidate=>[candidate.id,candidate]))
   const ids=new Set()
   const participants=value.participants.map(item=>{
     const candidate=available.get(item?.id)
-    expect(candidate&&!ids.has(candidate.id)&&supports(candidate.profile,value.platform))
+    expect(candidate&&!ids.has(candidate.id))
     ids.add(candidate.id)
     return {
       id:candidate.id,name:candidate.name,status:'pending',
@@ -80,9 +113,7 @@ function modelResult(value,requester,pool,{platform,count:maximum}){
   })
   const chosen=participants.map(person=>available.get(person.id))
   expect(requester.languages.some(lang=>chosen.every(person=>person.languages.includes(lang))))
-  if(value.platform==='both'){
-    expect(chosen.some(person=>person.profile.youtube)&&chosen.some(person=>person.profile.instagram))
-  }
+  expect(covers(chosen.map(person=>person.profile),platform))
   return {
     platform:value.platform,participants,memberIds:[...ids],
     title:clean(value.title,1,140,502,'ai-failed'),format:clean(value.format,1,110,502,'ai-failed'),
@@ -104,6 +135,7 @@ export async function handleCollabs({db,uid,method,query,body,apiKey,generate=bu
   const members=group.collection('members')
   const profiles=group.collection('collabProfiles')
   const collaborations=group.collection('collaborations')
+  const mine=collaborations.where('memberIds','array-contains',uid)
   const person=members.doc(uid)
   const ownProfile=profiles.doc(uid)
 
@@ -114,9 +146,17 @@ export async function handleCollabs({db,uid,method,query,body,apiKey,generate=bu
       belongs(me,uid)
       const [profile,proposals]=await Promise.all([
         tx.get(ownProfile),
-        tx.get(collaborations.where('memberIds','array-contains',uid).limit(40))
+        tx.get(mine.limit(RECENT_PROPOSALS))
       ])
-      return {profile:profile.data()??null,collaborations:rows(proposals).map(collaboratorView)}
+      const recent=rows(proposals)
+      // Una invitación antigua sigue bloqueando otro envío. Debe poder responderse.
+      if(recent.length===RECENT_PROPOSALS){
+        const older=await tx.get(mine.startAfter(proposals.docs.at(-1)).select('status'))
+        const pending=older.docs.filter(doc=>doc.data().status==='pending')
+        const extra=await Promise.all(pending.map(doc=>tx.get(collaborations.doc(doc.id))))
+        recent.push(...rows({docs:extra}))
+      }
+      return {profile:profile.data()??null,collaborations:recent.map(collaboratorView)}
     })
   }
   check(record(body)&&typeof body.action==='string')
@@ -145,18 +185,25 @@ export async function handleCollabs({db,uid,method,query,body,apiKey,generate=bu
     const options=rows(await profiles.where('available','==',true).limit(80).get())
       .filter(option=>option.id!==uid&&supports(option,body.platform))
     const memberSnaps=options.length?await db.getAll(...options.map(option=>members.doc(option.id))):[]
-    const pool=options.flatMap(({id,...candidateProfile},index)=>{
+    const candidates=options.flatMap(({id,...candidateProfile},index)=>{
       const member=memberSnaps[index].data()
       if(member?.uid!==id||!mayJoin(member,candidateProfile))return []
       const languages=restrictLanguage(member.languages)
       return languages.some(l=>requester.languages.includes(l))
         ?[asCandidate(id,{...member,languages},candidateProfile)]:[]
     })
-    check(pool.length>0,409,'no-candidates')
+    const viable=people=>people.length>0&&covers([profile,...people.map(p=>p.profile)],body.platform)
+    check(viable(candidates),409,'no-candidates')
+    // También cuentan invitaciones recibidas y pendientes más antiguas que las 40 de la vista.
+    const history=mine.select('status','memberIds')
+    const pending=pendingPartners(await history.get())
+    const pool=candidates.filter(candidate=>!pending.has(candidate.id))
+    check(viable(pool),409,'already-pending')
 
     const now=Date.now(),day=new Date(now).toISOString().slice(0,10)
     const reservation=randomUUID()
-    const ownLimit=db.collection('crProfiles').doc(uid).collection('collaborationLimits').doc('generation')
+    const limitOf=id=>db.collection('crProfiles').doc(id).collection('collaborationLimits').doc('generation')
+    const ownLimit=limitOf(uid)
     const budget=db.collection('crCollabBudget').doc(day)
     // El identificador deja las propuestas recientes primero en la consulta del participante.
     const ref=collaborations.doc(String(9_999_999_999_999-now).padStart(13,'0')+'-'+reservation)
@@ -178,18 +225,20 @@ export async function handleCollabs({db,uid,method,query,body,apiKey,generate=bu
       const proposed=await generate({requester,candidates:pool,platform:body.platform,count:body.count,goal,apiKey})
       const plan=modelResult(proposed,requester,pool,body)
       await db.runTransaction(async tx=>{
-        const current=await tx.get(ownLimit)
+        // Leer las reservas de los invitados serializa A→B y B→A. Cada solicitud
+        // actualiza su propia reserva al crear la propuesta en esta transacción.
+        const [current,latest,groupSnap]=await Promise.all([
+          tx.get(ownLimit),tx.get(history),tx.get(group),...plan.memberIds.slice(1).map(id=>tx.get(limitOf(id)))
+        ])
         check(current.data()?.reservation===reservation&&Date.now()<now+RESERVATION_TIME,409,'conflict')
-        const snapshots=await Promise.all(plan.memberIds.flatMap(id=>[tx.get(members.doc(id)),tx.get(profiles.doc(id))]))
-        const currentProfiles=snapshots.filter((_,i)=>i%2===1).map(snap=>snap.data())
-        const currentMembers=snapshots.filter((_,i)=>i%2===0).map(snap=>snap.data())
-        check(plan.memberIds.every((id,i)=>currentMembers[i]?.uid===id&&mayJoin(currentMembers[i],currentProfiles[i])&&supports(currentProfiles[i],plan.platform)),409,'conflict')
-        check(communityLanguages.some(lang=>currentMembers.every(member=>member.languages.includes(lang))),409,'conflict')
-        if(plan.platform==='both'){
-          check(currentProfiles.some(p=>p.youtube)&&currentProfiles.some(p=>p.instagram),409,'conflict')
-        }
+        const nowPending=pendingPartners(latest)
+        check(!plan.memberIds.slice(1).some(id=>nowPending.has(id)),409,'already-pending')
+        const team=await validateTeam(tx,members,profiles,groupSnap,plan)
         const created=Date.now()
-        tx.create(ref,{...plan,participants:plan.participants.map((p,i)=>({...p,name:currentMembers[i].name})),status:'pending',created,updated:created})
+        const participants=plan.participants.map((p,i)=>({
+          ...p,name:team[i].member.name,...publicAccounts(team[i].profile,plan.platform)
+        }))
+        tx.create(ref,{...plan,participants,status:'pending',created,updated:created})
         tx.update(ownLimit,{reservation:null,until:0,next:created+5*MINUTE})
       })
       committed=true
@@ -218,25 +267,31 @@ export async function handleCollabs({db,uid,method,query,body,apiKey,generate=bu
       const desired=body.accept?'accepted':'declined'
       const own=collaboration.participants.find(p=>p.id===uid)
       check(own,403,'denied')
-      if(own.status===desired)return {ok:true}
+      if(own.status===desired&&!(body.accept&&collaboration.status==='declined'))return {ok:true}
       check(collaboration.status==='pending',409,'conflict')
       const participants=collaboration.participants.map(p=>p.id===uid?{...p,status:desired}:p)
       const unanimous=participants.every(p=>p.status==='accepted')
-      if(unanimous){
-        const answers=await Promise.all(collaboration.memberIds.map(id=>tx.get(members.doc(id))))
-        check(answers.every((member,i)=>member.data()?.uid===collaboration.memberIds[i]&&member.data()?.blocked===false),409,'conflict')
-      }
+      if(unanimous)await validateTeam(tx,members,profiles,circle,collaboration)
       tx.update(ref,{participants,status:unanimous?'open':body.accept?'pending':'declined',updated:Date.now()})
       return {ok:true}
     }
     check(collaboration.status==='open',409,'pending')
     const messages=ref.collection('messages')
     if(body.action==='messages'){
-      const records=await tx.get(messages.orderBy('created','desc').limit(60))
+      const recent=messages.orderBy('created','desc')
+      if(body.lastId!=null){
+        check(key(body.lastId))
+        const latest=await tx.get(recent.limit(1))
+        if(latest.docs[0]?.id===body.lastId)return {unchanged:true}
+      }
+      const records=await tx.get(recent.limit(60))
       return {messages:rows(records).reverse()}
     }
     const text=clean(body.text,1,800)
-    tx.create(messages.doc(),{uid,name:active.name,text,created:Date.now()})
+    // Dos envíos simultáneos también deben tener un último mensaje inequívoco.
+    const created=Math.max(Date.now(),(collaboration.lastMessageAt??0)+1)
+    tx.create(messages.doc(),{uid,name:active.name,text,created})
+    tx.update(ref,{lastMessageAt:created})
     return {ok:true}
   })
 }

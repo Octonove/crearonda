@@ -49,12 +49,26 @@ async function parseBody(request){
   }
 }
 
+// Verifica una vez por arranque que la identidad del servicio puede leer el proyecto configurado.
+// Es una lectura sin datos de miembros. Las peticiones públicas de estado usan el resultado en memoria.
+const ready=db.collection('crGroups').where('visibility','==','public').limit(1).select('visibility').get()
+  .then(()=>true)
+  .catch(error=>{
+    console.error('CreaRonda Firestore readiness',error?.code)
+    return false
+  })
+
 const server=createServer(async (request,response)=>{
   response.setHeader('Cache-Control','no-store')
   response.setHeader('X-Content-Type-Options','nosniff')
   response.setHeader('Vary','Origin')
-  const url=new URL(request.url,'http://localhost')
-  if (url.pathname==='/healthz'&&request.method==='GET') return json(response,200,{ok:true,ai:!!apiKey})
+  let url
+  try { url=new URL(request.url,'http://localhost') }
+  catch { return json(response,400,{error:'invalid'}) }
+  if (url.pathname==='/api/health' && request.method==='GET') {
+    const ok=!!apiKey && await ready
+    return json(response,ok?200:503,{ok})
+  }
   if (url.pathname!=='/api/collabs') return json(response,404,{error:'not-found'})
   const origin=request.headers.origin
   if (origin&&!allowedOrigins.has(origin)) return json(response,403,{error:'denied'})
@@ -76,7 +90,7 @@ const server=createServer(async (request,response)=>{
   } catch {
     return json(response,401,{error:'unauthenticated'})
   }
-  if (!identity.firebase?.sign_in_provider||identity.firebase.sign_in_provider==='anonymous') {
+  if (!['google.com','password'].includes(identity.firebase?.sign_in_provider)) {
     return json(response,403,{error:'denied'})
   }
   try {

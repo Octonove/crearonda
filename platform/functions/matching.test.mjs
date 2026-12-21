@@ -51,6 +51,19 @@ test('ofrece hasta el máximo solicitado y envía a OpenAI referencias opacas y 
   assert.equal(result.firstStep,'Elegir una historia.')
 })
 
+test('admite un formato descriptivo válido y limita el tamaño del equipo en el esquema', async () => {
+  const format='Vídeo de microrrelato con dos desenlaces alternativos optimizado para YouTube Shorts e Instagram Reels'
+  const result=await buildProposal(args({fetchImpl:async(_url,request)=>{
+    const fields=JSON.parse(request.body).text.format.schema.properties
+    assert.equal(fields.participants.minItems,2)
+    assert.equal(fields.participants.maxItems,2)
+    assert.match(format,new RegExp(fields.format.pattern))
+    assert.doesNotMatch('x'.repeat(111),new RegExp(fields.format.pattern))
+    return complete({...payload(),format})
+  }}))
+  assert.equal(result.format,format)
+})
+
 test('acepta menos colaboradores si son la mejor opción', async () => {
   const result = await buildProposal(args({fetchImpl:async()=>complete(payload())}))
   assert.equal(result.participants.length,2)
@@ -91,6 +104,19 @@ test('no prioriza un perfil grande de forma automática', async () => {
     person('pequeno',{interests:['animación'],contributes:'Narración',youtube:account('pu',120,40)})
   ],fetchImpl:async()=>complete(payload())}))
   assert.equal(result.participants[1].id,'pequeno')
+})
+
+test('el objetivo concreto influye antes de recortar el grupo de doce candidatos', async () => {
+  const candidates = Array.from({length:12},(_,i)=>person('montaje-'+i))
+  candidates.push(person('voz',{contributes:'Narración y doblaje'}))
+  candidates.push(person('ausente',{contributes:'Narración y doblaje',status:'offline'}))
+  const result=await buildProposal(args({candidates,goal:'Practicar narracion y doblaje',fetchImpl:async(_url,request)=>{
+    const input=JSON.parse(JSON.parse(request.body).input)
+    assert.equal(input.profiles.length,13)
+    assert.equal(input.profiles[1].provides,'Narración y doblaje')
+    return complete(payload())
+  }}))
+  assert.equal(result.participants[1].id,'voz')
 })
 
 test('descarta respuestas inventadas, duplicadas, incompatibles o incompletas', async () => {

@@ -20,6 +20,10 @@ Una ronda acredita una ejecución registrada. No demuestra atención, una instal
 
 **Si organizas el grupo**, abre Gestión para copiar o renovar el código. Renovarlo no expulsa a quienes ya entraron. Desde la lista de personas puedes bloquear miembros. El operador técnico de la plataforma puede acceder a la base de datos. Consulta [visibilidad, conservación de datos y contacto](https://crearonda.web.app/privacy.html).
 
+Desde una comunidad abierta, **Copiar enlace del grupo** lleva a otras personas directamente a su ficha. Las comunidades privadas funcionan por código. En el [ejemplo interactivo](https://crearonda.web.app/#sample) puedes probar una o dos redes y elegir cuántos colaboradores quieres ver.
+
+En **Colaborar**, pega el enlace del perfil o escribe tu usuario. La opción de mostrar cuentas al equipo se aplica a nuevas propuestas y solo incluye las redes elegidas. Puedes retirarte mientras quede alguna respuesta pendiente. Una vez en la sala, el historial se actualiza mientras mantienes visible la pestaña.
+
 ### Conectar un asistente
 
 Opcional. Instala Git y Node.js 24.13 o posterior. En una terminal propia, desde una carpeta de trabajo, ejecuta una vez los comandos de [instalación](#instalación--installation). Abre tu comunidad y elige **Gestión → Vincular asistente**. Introduce el código recién generado en tu equipo antes de 10 minutos. No apruebes códigos de otras personas ni los compartas en un chat.
@@ -29,6 +33,8 @@ Comprueba la conexión con `node platform/agent/cli.mjs home`. Usa `node platfor
 ## English
 
 **A browser is enough.** [Browse](https://crearonda.web.app/#discover) without signing in. Join an open community, use a private invitation or create a group. Sign in with Google or email. Add a name, language codes such as `en, es`, shared tags and an optional YouTube channel ID. The group can read your requests. Replies are private between the two participants in the app. The recipient confirms helpful feedback. The operator has technical access to stored data.
+
+Share a public group's direct link or use a private code. In **Collaborate**, enter your handle or profile URL. If you opt into profile sharing, new proposals link your accounts on the selected platforms. You may withdraw before the final acceptance. The team chat refreshes while the tab is visible.
 
 Start a round to find people who share a group language and at least one interest. Language variants match by base code. Agree on common tags as they are not translated. With optional YouTube read access, the current tab can show public uploads from up to five matching channels. A manually entered ID does not certify ownership. The local client can use public feeds without this Google permission.
 

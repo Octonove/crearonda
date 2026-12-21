@@ -13,15 +13,22 @@ function database(){
     where(field,op,value){return new Collection(this.path,[...this.filters,{field,op,value}],this.maximum)}
     orderBy(field,dir){return new Collection(this.path,[...this.filters,{field,dir}],this.maximum)}
     limit(maximum){return new Collection(this.path,this.filters,maximum)}
+    startAfter(doc){return new Collection(this.path,[...this.filters,{after:doc.id}],this.maximum)}
+    select(...fields){
+      const projection=new Collection(this.path,this.filters,this.maximum)
+      projection.fields=fields
+      return projection
+    }
     async get(){
       const items=[...data.entries()].filter(([path])=>path.startsWith(this.path+'/')&&path.split('/').length===this.path.split('/').length+1)
       items.sort(([a],[b])=>a<b?-1:Number(a>b))
       for(const {field,dir} of this.filters.filter(f=>f.dir)){
         items.sort((a,b)=>dir==='desc'?b[1][field]-a[1][field]:a[1][field]-b[1][field])
       }
-      const docs=items.filter(([,doc])=>this.filters.filter(f=>f.op).every(({field,op,value})=>
-        op==='=='?doc[field]===value:doc[field].includes(value)))
-      return {docs:docs.slice(0,this.maximum).map(([path,value])=>wrap(path,value))}
+      const docs=items.filter(([path,doc])=>this.filters.filter(f=>f.op||f.after).every(({field,op,value,after})=>
+        after?path.split('/').at(-1)>after:op==='=='?doc[field]===value:doc[field].includes(value)))
+      return {docs:docs.slice(0,this.maximum).map(([path,value])=>
+        wrap(path,this.fields?Object.fromEntries(this.fields.map(k=>[k,value[k]])):value))}
     }
   }
   class Document {
@@ -155,4 +162,129 @@ test('la respuesta del modelo solo puede contener participantes elegibles',async
     return proposal
   }),502,'ai-failed')
   assert.deepEqual((await get('ana')).collaborations,[])
+})
+
+const request={platform:'instagram',count:1,goal:'Crea un reel'}
+
+test('una invitación pendiente excluye solo a sus compañeros, en ambas direcciones y sin gastar cuota',async ()=>{
+  const {post,profile,get}=setup()
+  await profile('ana')
+  await profile('bea')
+  await post('ana','propose',request)
+  await rejects(post('bea','propose',request),409,'already-pending')
+  await rejects(post('ana','propose',request),409,'already-pending')
+  await profile('cris')
+  const {id}=await post('bea','propose',request)
+  assert.deepEqual((await get('cris')).collaborations.find(c=>c.id===id).participants.map(p=>p.id),['bea','cris'])
+})
+
+test('si se cruzan dos solicitudes solo se guarda una propuesta',async ()=>{
+  const {post,get,profile,generate}=setup()
+  await profile('ana')
+  await profile('bea')
+  await rejects(post('ana','propose',request,'g',async args=>{
+    await post('bea','propose',request)
+    return generate(args)
+  }),409,'already-pending')
+  assert.equal((await get('ana')).collaborations.length,1)
+  assert.equal((await get('bea')).collaborations.length,1)
+})
+
+test('una pendiente anterior a las 40 recientes sigue visible y se puede retirar la aceptación',async ()=>{
+  const {db,post,profile,get}=setup()
+  await profile('ana')
+  await profile('bea')
+  const {id}=await post('ana','propose',request)
+  await post('ana','respond',{id,accept:true})
+  for(let i=0;i<41;i++){
+    db.set('crGroups/g/collaborations/000-'+i,{memberIds:['ana','cris'],status:'declined',participants:[]})
+  }
+  const list=(await get('ana')).collaborations
+  assert.equal(list.length,41)
+  assert.equal(list.at(-1).id,id)
+  await rejects(post('ana','propose',request),409,'already-pending')
+  await post('ana','respond',{id,accept:false})
+  await rejects(post('bea','respond',{id,accept:true}),409,'conflict')
+  assert.equal((await get('ana')).collaborations.length,40)
+  assert.notEqual((await post('bea','propose',request)).id,id)
+})
+
+test('si una persona se retira, impide abrir la sala pero puede revocar su aceptación',async ()=>{
+  const {post,profile,get}=setup()
+  await profile('ana')
+  await profile('bea')
+  const {id}=await post('ana','propose',request)
+  await post('ana','respond',{id,accept:true})
+  await post('ana','profile',{profile:{available:false}})
+  await rejects(post('bea','respond',{id,accept:true}),409,'conflict')
+  await post('ana','respond',{id,accept:false})
+  assert.equal((await get('bea')).collaborations[0].status,'declined')
+})
+
+test('una propuesta cerrada o abierta no impide proponer de nuevo',async ()=>{
+  for(const accept of [false,true]){
+    const {post,profile}=setup()
+    await profile('ana')
+    await profile('bea')
+    const {id}=await post('ana','propose',request)
+    await post('ana','respond',{id,accept:true})
+    await post('bea','respond',{id,accept})
+    assert.notEqual((await post('bea','propose',request)).id,id)
+  }
+})
+
+test('solo muestra las cuentas de la red elegida que cada persona ha autorizado, sin métricas',async ()=>{
+  const {post,get,profile}=setup()
+  const preferences={available:true,shareAccounts:true,youtube:{handle:'@Canal',views:54321},instagram:{handle:'@Ana',followers:12345}}
+  await rejects(post('ana','profile',{profile:{...preferences,shareAccounts:'sí'}}),400,'invalid')
+  await post('ana','profile',{profile:preferences})
+  await profile('bea')
+  await post('ana','propose',request)
+  const {participants}=(await get('bea')).collaborations[0]
+  assert.deepEqual(participants.map(p=>[p.youtube,p.instagram]),[[null,'ana'],[null,null]])
+  assert.doesNotMatch(JSON.stringify(participants),/followers|views|12345|54321|@Canal/)
+  await post('ana','profile',{profile:{...preferences,instagram:{handle:'otra'}}})
+  assert.equal((await get('bea')).collaborations[0].participants[0].instagram,'ana')
+})
+
+test('las propuestas antiguas sin cuentas no revelan información nueva ni otros campos de perfil',async ()=>{
+  const {db,get,post}=setup()
+  await post('ana','profile',{profile:{available:true,shareAccounts:true,instagram:{handle:'oculta'}}})
+  db.set('crGroups/g/collaborations/anterior',{memberIds:['ana','bea'],platform:'instagram',status:'open',
+    participants:[{id:'ana',followers:600,name:'Ana'},{id:'bea',name:'Bea'}]})
+  const {participants}=(await get('bea')).collaborations[0]
+  assert.deepEqual(participants.map(p=>[p.youtube,p.instagram]),[[null,null],[null,null]])
+  assert.ok(!('followers' in participants[0]))
+})
+
+test('ambas redes exige cobertura antes de reservar cuota y muestra la cuenta pertinente de cada miembro',async ()=>{
+  const {post,get,profile}=setup()
+  await profile('ana')
+  await profile('bea')
+  const both={...request,platform:'both'}
+  await rejects(post('ana','propose',both),409,'no-candidates')
+  await post('ana','profile',{profile:{available:true,shareAccounts:true,youtube:{handle:'Ana'}}})
+  await post('bea','profile',{profile:{available:true,shareAccounts:true,instagram:{handle:'@Bea'}}})
+  await post('ana','propose',both)
+  const {participants}=(await get('bea')).collaborations[0]
+  assert.deepEqual(participants.map(p=>[p.youtube,p.instagram]),[['@Ana',null],[null,'bea']])
+})
+
+test('el chat solo devuelve unchanged con el último id actual de una sala abierta y propia',async ()=>{
+  const {post,profile}=setup()
+  await profile('ana')
+  await profile('bea')
+  const {id}=await post('ana','propose',request)
+  await rejects(post('ana','messages',{id,lastId:'desconocido'}),409,'pending')
+  await post('ana','respond',{id,accept:true})
+  await post('bea','respond',{id,accept:true})
+  await post('bea','message',{id,text:'Mensaje uno'})
+  const lastId=(await post('ana','messages',{id})).messages[0].id
+  await rejects(post('dani','messages',{id,lastId}),403,'denied')
+  await rejects(post('ana','messages',{id,lastId:123}),400,'invalid')
+  assert.deepEqual(await post('ana','messages',{id,lastId}),{unchanged:true})
+  await post('ana','message',{id,text:'Mensaje dos'})
+  const {messages}=await post('bea','messages',{id,lastId})
+  assert.deepEqual(messages.map(m=>m.text),['Mensaje uno','Mensaje dos'])
+  assert.ok(messages[1].created>messages[0].created)
 })
